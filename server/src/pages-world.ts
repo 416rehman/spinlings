@@ -6,30 +6,45 @@
 import { ECONOMY } from '../../plugin/hooks/core/economy.ts'
 import { FAMILIES } from '../../plugin/hooks/core/families.ts'
 import { speciesNameLine } from '../../plugin/hooks/core/naming.ts'
+import type { NameLine } from '../../plugin/hooks/core/naming.ts'
+import { sha256Hex } from '../../plugin/hooks/core/sha256.ts'
 import type { CardForm, Family, Species } from '../../plugin/hooks/core/types.ts'
 import { fusionCost, seasonOf, seasonStart, utcDay, worldOf } from '../../plugin/hooks/core/world.ts'
 import type { Db } from './db.ts'
 import { catalogOf, DAY, ensureSeason } from './game/ctx.ts'
 import { regularForm, regularSeed } from './pages-meet.ts'
 import type { SiteWorld } from './pages-meet.ts'
+import { REGULAR_NAMES } from './regulars.gen.ts'
 
 const REGULARS = new Map<string, CardForm[]>()
+const seasonKey = (season: readonly Species[]): string => season.map(s => s.names.join('/')).join('|')
+
+/** What regulars.gen.ts files a season's 8 names under: a digest of every name the season holds. */
+export const regularsKey = (season: readonly Species[]): string => (season.length ? sha256Hex(seasonKey(season)).slice(0, 16) : '')
+
+/** The regulars' names from the game's name generator, whose first call in a process takes seconds of CPU. */
+export function nameRegulars(season: readonly Species[]): NameLine[] {
+  const taken: string[] = season.flatMap(s => [...s.names])
+  return FAMILIES.flatMap((f: Family) => [0, 1].map(i => {
+    const names = speciesNameLine(regularSeed(f, i), f, false, taken)
+    taken.push(...names)
+    return names
+  }))
+}
 
 /**
  * The 8 regulars, haiku 0 and 1 first; their names come from the game's name generator. Given a
  * season's species, no regular shares a name with any of them, so a regular is never mistaken for
- * a species nobody has found yet.
+ * a species nobody has found yet. Every page draws one, so the names are made ahead of time
+ * (scripts/regulars.ts); only a season that file does not hold runs the generator here.
  */
 export function regulars(season: readonly Species[] = []): CardForm[] {
-  const key = season.map(s => s.names.join('/')).join('|')
+  const key = seasonKey(season)
   let out = REGULARS.get(key)
   if (!out) {
-    const taken: string[] = season.flatMap(s => [...s.names])
-    out = FAMILIES.flatMap((f: Family) => [0, 1].map(i => {
-      const names = speciesNameLine(regularSeed(f, i), f, false, taken)
-      taken.push(...names)
-      return regularForm(f, i, names)
-    }))
+    const ready = REGULAR_NAMES[regularsKey(season)]
+    const names = ready ? ready.split(' ').map(line => line.split('/') as NameLine) : nameRegulars(season)
+    out = FAMILIES.flatMap((f: Family, n) => [0, 1].map(i => regularForm(f, i, names[n * 2 + i]!)))
     REGULARS.set(key, out)
   }
   return out
